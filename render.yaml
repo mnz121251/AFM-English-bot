@@ -1,0 +1,20 @@
+# Render deployment -- WEBHOOK mode.
+# Render Free web services sleep after 15 minutes idle and take about
+# 1 minute to wake, so the first reply after a quiet period is slow.
+# For a small friends group, Railway polling (see README.md) is simpler.
+# If you use Render, set these in the Render dashboard (never in this file):
+#   TELEGRAM_BOT_TOKEN, GEMINI_API_KEY, BOT_MODE=webhook
+services:
+  - type: web
+    name: telegram-english-bot
+    env: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bot.py
+    envVars:
+      - key: BOT_MODE
+        value: webhook
+      - key: PORT
+        value: 8080
+      - key: PYTHON_VERSION
+        value: 3.12.0
