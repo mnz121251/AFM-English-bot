@@ -3,7 +3,7 @@
 Uses the official google-genai SDK:
     from google import genai
     client = genai.Client(api_key=...)
-    client.models.generate_content(model="gemini-2.5-flash", contents=...)
+    client.models.generate_content(model="gemini-3.5-flash-lite", contents=...)
 
 The SDK is synchronous, so generate_content runs in a thread
 (asyncio.to_thread) and never blocks the Telegram event loop.
@@ -23,7 +23,22 @@ import re
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+# Fallback tried only if the primary model keeps failing (e.g. 503 overload).
+FALLBACK_MODEL = "gemini-3.5-flash"
+# Transient errors worth retrying: 503 overload is temporary, Google says so.
+_TRANSIENT_MARKERS = (
+    "503",
+    "429",
+    "500",
+    "502",
+    "UNAVAILABLE",
+    "RESOURCE_EXHAUSTED",
+    "high demand",
+    "overloaded",
+    "temporarily",
+    "try again later",
+)
 
 SYSTEM_PROMPT = """You are a friendly English teacher for Bangladeshi university
 students who practise English in a Telegram group. Be encouraging, never
@@ -139,6 +154,7 @@ class Corrector:
     def __init__(self, api_key: str | None = None, model: str | None = None):
         self.api_key = api_key or os.environ.get("GEMINI_API_KEY", "")
         self.model = model or os.environ.get("GEMINI_MODEL", DEFAULT_MODEL)
+        self.fallback_model = os.environ.get("GEMINI_FALLBACK_MODEL", FALLBACK_MODEL)
         self._client = None
         self._client_error: str | None = None
         if not self.api_key:
@@ -159,19 +175,29 @@ class Corrector:
         """True if a Gemini client is ready to use."""
         return self._client is not None
 
-    def _generate_sync(self, sentence: str) -> str:
+    def _generate_sync(self, sentence: str, model: str | None = None) -> str:
         """Blocking Gemini call -- always run via asyncio.to_thread."""
         response = self._client.models.generate_content(
-            model=self.model,
+            model=model or self.model,
             contents=build_prompt(sentence),
         )
         return response.text or ""
+
+    @staticmethod
+    def _is_transient(exc: Exception) -> bool:
+        """True for temporary errors (503 overload, 429, 500) worth retrying."""
+        text = str(exc).upper()
+        return any(marker.upper() in text for marker in _TRANSIENT_MARKERS)
 
     async def correct_text(self, sentence: str) -> dict:
         """Correct one sentence. Never raises; returns a result dict.
 
         The dict always has: ok (bool), reply (str, ready to send),
         plus the parsed fields when ok is True.
+
+        Retries transient Gemini errors (503 overload etc.) with backoff,
+        then tries the fallback model once, before giving the sorry-message.
+        A 404/401/403 is not transient, so it is not retried.
         """
         sentence = (sentence or "").strip()
         if not sentence:
@@ -179,12 +205,28 @@ class Corrector:
         if not self.available:
             logger.warning("Gemini unavailable: %s", self._client_error)
             return {"ok": False, "reply": FALLBACK_SORRY}
-        try:
-            raw = await asyncio.to_thread(self._generate_sync, sentence)
-            result = parse_response(raw)
-            result["ok"] = True
-            result["reply"] = format_correction(sentence, result)
-            return result
-        except Exception as exc:  # noqa: BLE001 - never crash the bot
-            logger.exception("Gemini call failed: %s", exc)
-            return {"ok": False, "reply": FALLBACK_SORRY}
+        models = [self.model]
+        if self.fallback_model and self.fallback_model != self.model:
+            models.append(self.fallback_model)
+        last_exc: Exception | None = None
+        for model in models:
+            for attempt in (1, 2):
+                try:
+                    raw = await asyncio.to_thread(self._generate_sync, sentence, model)
+                    result = parse_response(raw)
+                    result["ok"] = True
+                    result["reply"] = format_correction(sentence, result)
+                    return result
+                except Exception as exc:  # noqa: BLE001 - never crash the bot
+                    last_exc = exc
+                    logger.warning(
+                        "Gemini call failed (%s, attempt %d): %s", model, attempt, exc
+                    )
+                    if not self._is_transient(exc):
+                        break
+                    if attempt == 1:
+                        await asyncio.sleep(5)
+            if last_exc is not None and not self._is_transient(last_exc):
+                break
+        logger.exception("Gemini call failed after retries: %s", last_exc)
+        return {"ok": False, "reply": FALLBACK_SORRY}
