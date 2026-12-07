@@ -1,0 +1,11 @@
+# Telegram English-practice bot
+# Python 3.11+ required.
+# Versions checked 2026-12-07:
+#   python-telegram-bot 22.8 (June 2026) is the current stable release,
+#   needs Python 3.11+. Pinned to the v22 line to avoid a future v23 break.
+#   google-genai 1.61+ is the official Gemini SDK (google-generativeai is
+#   deprecated -- do NOT install it). Pinned below v3.0.
+python-telegram-bot[webhooks]>=22,<23
+google-genai>=1.0,<3.0
+python-dotenv>=1.0
+pytest>=8.0
