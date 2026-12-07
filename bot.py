@@ -106,7 +106,7 @@ class Settings:
 
     telegram_token: str = field(default_factory=lambda: os.environ.get("TELEGRAM_BOT_TOKEN", ""))
     gemini_key: str = field(default_factory=lambda: os.environ.get("GEMINI_API_KEY", ""))
-    gemini_model: str = field(default_factory=lambda: os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"))
+    gemini_model: str = field(default_factory=lambda: os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"))
     mode: str = field(default_factory=lambda: os.environ.get("BOT_MODE", "polling").lower())
     webhook_url: str = field(default_factory=lambda: os.environ.get("WEBHOOK_URL", "").rstrip("/"))
     port: int = field(default_factory=lambda: int(os.environ.get("PORT", "8080")))
